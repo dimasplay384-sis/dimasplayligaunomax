@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Player</title>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+
+  <style>
+    body {
+      margin: 0;
+      background: black;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+
+    .player {
+      width: 90%;
+      max-width: 900px;
+      aspect-ratio: 16/9;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      background: black;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="player">
+  <video id="video" controls autoplay muted playsinline></video>
+</div>
+
+<script>
+let hls;
+let currentUrl = null;
+const video = document.getElementById('video');
+
+async function getStreamUrl() {
+  const res = await fetch('/get-stream');
+  const data = await res.json();
+  return data.url;
+}
+
+async function initPlayer() {
+  let url = null;
+
+  // 🔥 esperar hasta que haya stream
+  while (!url) {
+    console.log("Esperando stream...");
+    await new Promise(r => setTimeout(r, 2000));
+    url = await getStreamUrl();
+  }
+
+  currentUrl = url;
+  console.log("Inicial:", url);
+
+  if (Hls.isSupported()) {
+
+    // 🔥 CONFIG PRO
+    hls = new Hls({
+  liveSyncDurationCount: 3,
+  liveMaxLatencyDurationCount: 10,
+  maxBufferLength: 60,
+  maxMaxBufferLength: 120,
+  backBufferLength: 120,
+  lowLatencyMode: false
+});
+
+    hls.loadSource(url);
+    hls.attachMedia(video);
+
+    hls.on(Hls.Events.MANIFEST_PARSED, function () {
+      video.play();
+    });
+
+    // 🔥 MANEJO PRO DE ERRORES
+    hls.on(Hls.Events.ERROR, function (event, data) {
+
+      if (data.fatal) {
+
+        switch (data.type) {
+
+          case Hls.ErrorTypes.NETWORK_ERROR:
+            console.log("Error de red → reintentando...");
+            hls.startLoad();
+            break;
+
+          case Hls.ErrorTypes.MEDIA_ERROR:
+            console.log("Error de media → recuperando...");
+            hls.recoverMediaError();
+            break;
+
+          default:
+            console.log("Error grave → reiniciando player...");
+            hls.destroy();
+            setTimeout(initPlayer, 2000);
+            break;
+        }
+
+      } else {
+        // errores normales del live (404 de segmentos)
+        console.log("Error leve (normal):", data.details);
+      }
+
+    });
+
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = url;
+    video.play();
+  }
+}
+
+async function checkForNewStream() {
+  try {
+    const url = await getStreamUrl();
+
+    if (url && url !== currentUrl) {
+      console.log("Nuevo stream detectado:", url);
+
+      currentUrl = url;
+
+      if (hls && video.readyState > 0) {
+        console.log("Cambiando stream sin cortar...");
+        hls.loadSource(url);
+        hls.startLoad();
+      }
+    }
+
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+// iniciar
+initPlayer();
+
+// revisar cada 6 minutos
+setInterval(checkForNewStream, 6 * 60 * 1000);
+</script>
+
+</body>
+</html>
